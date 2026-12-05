@@ -2,7 +2,15 @@
 // Copyright (c) Jupyter Development Team.
 // Distributed under the terms of the Modified BSD License.
 
-import { createStandaloneCell, IMapChange, YCodeCell, YNotebook } from '../src';
+import * as Y from 'yjs';
+
+import {
+  CellChange,
+  createStandaloneCell,
+  IMapChange,
+  YCodeCell,
+  YNotebook
+} from '../src';
 
 describe('@jupyter/ydoc', () => {
   // Fix awareness timeout open handle
@@ -348,6 +356,57 @@ describe('@jupyter/ydoc', () => {
       codeCell.undo();
 
       expect(codeCell.getMetadata('collapsed')).toEqual(true);
+    });
+  });
+
+  describe('#changed', () => {
+    // The tests read the changes through their declared types, so a
+    // declaration that does not match the emitted value fails to compile.
+    test('should report inserted outputs as an array of maps', () => {
+      const notebook = new YNotebook();
+      const cell = notebook.insertCell(0, {
+        cell_type: 'code',
+        source: '',
+        metadata: {},
+        outputs: []
+      }) as YCodeCell;
+      const inserted: Y.Map<any>[] = [];
+      cell.changed.connect((_, change: CellChange) => {
+        for (const delta of change.outputsChange ?? []) {
+          const insert: Y.Map<any>[] = delta.insert ?? [];
+          inserted.push(...insert);
+        }
+      });
+
+      cell.setOutputs([{ output_type: 'stream', name: 'stdout', text: 'a\n' }]);
+
+      expect(inserted).toHaveLength(1);
+      expect(inserted[0].get('output_type')).toEqual('stream');
+      notebook.dispose();
+    });
+
+    test('should report appended stream output text as a string', () => {
+      const notebook = new YNotebook();
+      const cell = notebook.insertCell(0, {
+        cell_type: 'code',
+        source: '',
+        metadata: {},
+        outputs: []
+      }) as YCodeCell;
+      cell.setOutputs([{ output_type: 'stream', name: 'stdout', text: 'a\n' }]);
+      const inserted: string[] = [];
+      cell.changed.connect((_, change: CellChange) => {
+        for (const delta of change.streamOutputChange ?? []) {
+          if (delta.insert !== undefined) {
+            inserted.push(delta.insert);
+          }
+        }
+      });
+
+      cell.appendStreamOutput(0, 'b\n');
+
+      expect(inserted).toEqual(['b\n']);
+      notebook.dispose();
     });
   });
 });
