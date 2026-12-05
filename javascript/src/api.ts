@@ -790,11 +790,11 @@ export type CellChange = SourceChange & {
   /**
    * Cell output changes
    */
-  outputsChange?: Delta<Y.Map<any>>;
+  outputsChange?: Delta<Y.Map<any>[]>;
   /**
    * Cell stream output text changes
    */
-  streamOutputChange?: Delta<Y.Text>;
+  streamOutputChange?: Delta<string>;
   /**
    * Cell execution count change
    */
