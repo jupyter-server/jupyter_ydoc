@@ -2,7 +2,13 @@
 // Copyright (c) Jupyter Development Team.
 // Distributed under the terms of the Modified BSD License.
 
-import { createStandaloneCell, IMapChange, YCodeCell, YNotebook } from '../src';
+import {
+  CellChange,
+  createStandaloneCell,
+  IMapChange,
+  YCodeCell,
+  YNotebook
+} from '../src';
 
 describe('@jupyter/ydoc', () => {
   // Fix awareness timeout open handle
@@ -350,6 +356,49 @@ describe('@jupyter/ydoc', () => {
       expect(codeCell.getMetadata('collapsed')).toEqual(true);
     });
   });
+});
+
+test('should emit display outputs updated in place', () => {
+  const codeCell = YCodeCell.create();
+  codeCell.setOutputs([
+    { output_type: 'stream', name: 'stdout', text: 'Hello' },
+    {
+      output_type: 'display_data',
+      data: { 'text/plain': 'circle', 'image/svg+xml': '<svg/>' },
+      metadata: {}
+    },
+    {
+      output_type: 'display_data',
+      data: { 'text/plain': 'circle' },
+      metadata: {}
+    }
+  ]);
+  const changes: CellChange[] = [];
+  codeCell.changed.connect((_, change) => {
+    changes.push(change);
+  });
+
+  codeCell.transact(() => {
+    for (const index of [1, 2]) {
+      const output = codeCell.youtputs.get(index);
+      output.get('data').clear();
+      output.get('data').set('text/plain', 'updated');
+      output.set('metadata', { isolated: true });
+    }
+  });
+  codeCell.appendStreamOutput(0, ', world!');
+
+  const newValue = {
+    output_type: 'display_data',
+    data: { 'text/plain': 'updated' },
+    metadata: { isolated: true }
+  };
+  expect(changes).toHaveLength(2);
+  expect(changes[0].displayDataChange).toEqual([
+    { index: 1, newValue },
+    { index: 2, newValue }
+  ]);
+  expect(changes[1].displayDataChange).toBeUndefined();
 });
 
 test('should clear outputs from a code cell', () => {
