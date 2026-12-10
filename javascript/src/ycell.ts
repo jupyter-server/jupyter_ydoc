@@ -827,6 +827,11 @@ export class YCodeCell
         let _text = text instanceof Array ? text.join() : (text as string);
         newText.insert(0, _text);
         _newOutput1['text'] = newText;
+      } else if (output.output_type === 'display_data') {
+        _newOutput1 = {
+          ...output,
+          data: new Y.Map(Object.entries(output.data ?? {}))
+        };
       } else {
         _newOutput1 = output;
       }
