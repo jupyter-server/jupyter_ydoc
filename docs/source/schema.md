@@ -117,7 +117,7 @@ Yjs is untyped. We must know what each attribute contains at build-time and cast
 		*/
 		"execution_count": Int | None,
 		/**
-		 * Cell's outputs. The `data` of a `display_data` output is a YMap.
+		 * Cell's outputs.
 		*/
 		"outputs": [] | None,
 		/**
