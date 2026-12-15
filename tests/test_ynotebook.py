@@ -816,6 +816,9 @@ def test_set_reorder_concurrent_with_peer_move_keeps_one_cell():
     server.ydoc.apply_update(to_server)
 
     ids = [cell["id"] for cell in server.ycells.to_py()]
-    assert ids == [cell["id"] for cell in peer.ycells.to_py()]
+    peer_ids = [cell["id"] for cell in peer.ycells.to_py()]
+    if ids != peer_ids:
+        # Not an AssertionError, so that the strict xfail does not absorb it.
+        raise RuntimeError(f"peers diverged: {ids} != {peer_ids}")
     # Today both copies survive: ["c3", "c0", "c1", "c2", "c4", "c3"]
-    assert ids.count("c3") == 1
+    assert ids in (["c3", "c0", "c1", "c2", "c4"], ["c0", "c1", "c2", "c4", "c3"])

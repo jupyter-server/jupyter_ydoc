@@ -615,10 +615,11 @@ describe('@jupyter/ydoc', () => {
         notebook.dispose();
       });
 
-      // `moveCells` deletes the cell and inserts a copy built from its JSON
-      // (Yjs 13 has no move operation), so concurrent moves and edits of the
-      // same cell do not merge. These tests describe the expected behaviour
-      // and are marked as failing until the notebook model can move cells.
+      // `moveCells` deletes the cell and inserts a copy built from its JSON,
+      // so concurrent moves and edits of the same cell do not merge. The
+      // `test.failing` cases describe the expected behaviour and stay marked
+      // until the notebook model can move cells. The plain tests beside them
+      // check that the peers converge, which `test.failing` cannot check.
       describe('concurrently with other peers', () => {
         const createPeers = (): [YNotebook, YNotebook] => {
           const alice = YNotebook.create({
@@ -649,38 +650,75 @@ describe('@jupyter/ydoc', () => {
           Y.applyUpdate(b.ydoc, fromA);
           Y.applyUpdate(a.ydoc, fromB);
         };
+        const ids = (notebook: YNotebook) =>
+          notebook.cells.map(cell => cell.id);
+        const moveTwice = (alice: YNotebook, bob: YNotebook) => {
+          alice.moveCell(3, 0);
+          bob.moveCell(3, 4);
+          sync(alice, bob);
+        };
+        const typeWhileMoved = (alice: YNotebook, bob: YNotebook) => {
+          alice.moveCell(3, 0);
+          const source = bob.getCell(3).source;
+          bob.getCell(3).updateSource(source.length, source.length, ' # bob');
+          sync(alice, bob);
+        };
+
+        test('should converge when two peers move the same cell', () => {
+          const [alice, bob] = createPeers();
+          try {
+            moveTwice(alice, bob);
+            expect(bob.toJSON()).toEqual(alice.toJSON());
+          } finally {
+            alice.dispose();
+            bob.dispose();
+          }
+        });
 
         test.failing(
           'should keep a single copy of a cell moved by two peers',
           () => {
             const [alice, bob] = createPeers();
-            alice.moveCell(3, 0);
-            bob.moveCell(3, 4);
-            sync(alice, bob);
+            try {
+              moveTwice(alice, bob);
+              // Today both copies survive: ['c3', 'c0', 'c1', 'c2', 'c4', 'c3']
+              expect([
+                ['c3', 'c0', 'c1', 'c2', 'c4'],
+                ['c0', 'c1', 'c2', 'c4', 'c3']
+              ]).toContainEqual(ids(alice));
+            } finally {
+              alice.dispose();
+              bob.dispose();
+            }
+          }
+        );
 
-            const ids = alice.cells.map(cell => cell.id);
-            expect(bob.cells.map(cell => cell.id)).toEqual(ids);
-            // Today both copies survive: ['c3', 'c0', 'c1', 'c2', 'c4', 'c3']
-            expect(ids.filter(id => id === 'c3')).toHaveLength(1);
+        test('should converge when a peer types in a cell another peer moves', () => {
+          const [alice, bob] = createPeers();
+          try {
+            typeWhileMoved(alice, bob);
+            expect(bob.toJSON()).toEqual(alice.toJSON());
+          } finally {
             alice.dispose();
             bob.dispose();
           }
-        );
+        });
 
         test.failing(
           'should keep text typed in a cell another peer moves',
           () => {
             const [alice, bob] = createPeers();
-            alice.moveCell(3, 0);
-            const source = bob.getCell(3).source;
-            bob.getCell(3).updateSource(source.length, source.length, ' # bob');
-            sync(alice, bob);
-
-            expect(bob.getCell(0).source).toEqual(alice.getCell(0).source);
-            // Today the copy holds the text from before Bob typed: 'print("c3")'
-            expect(alice.getCell(0).source).toEqual('print("c3") # bob');
-            alice.dispose();
-            bob.dispose();
+            try {
+              typeWhileMoved(alice, bob);
+              expect(ids(alice)).toEqual(['c3', 'c0', 'c1', 'c2', 'c4']);
+              expect(ids(bob)).toEqual(['c3', 'c0', 'c1', 'c2', 'c4']);
+              // Today the copy holds the text from before Bob typed: 'print("c3")'
+              expect(alice.getCell(0).source).toEqual('print("c3") # bob');
+              expect(bob.getCell(0).source).toEqual('print("c3") # bob');
+            } finally {
+              alice.dispose();
+              bob.dispose();
+            }
           }
         );
       });
