@@ -786,3 +786,36 @@ def test_set_cell_invalid_arguments(kwargs):
         nb.set_cell(0, **kwargs)
 
     assert nb.get_cell(0) == original
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="set() reorders cells by delete and re-insert, so a concurrent move duplicates the cell",
+)
+def test_set_reorder_concurrent_with_peer_move_keeps_one_cell():
+    server = YNotebook()
+    server.set({"cells": [make_code_cell(f"print({i})", id=f"c{i}") for i in range(5)]})
+    peer = YNotebook()
+    peer.ydoc.apply_update(server.ydoc.get_update())
+
+    # The server reloads the notebook with c3 moved to the top...
+    model = server.get()
+    cells = model["cells"]
+    model["cells"] = [cells[3]] + cells[:3] + cells[4:]
+    server.set(model)
+    # ...while a peer moves c3 to the end the way @jupyter/ydoc does: delete and insert a copy.
+    with peer.ydoc.transaction():
+        moved = peer.get_cell(3)
+        del peer.ycells[3]
+        peer.ycells.insert(4, peer.create_ycell(moved))
+
+    to_peer = server.ydoc.get_update(peer.ydoc.get_state())
+    to_server = peer.ydoc.get_update(server.ydoc.get_state())
+    peer.ydoc.apply_update(to_peer)
+    server.ydoc.apply_update(to_server)
+
+    ids = [cell["id"] for cell in server.ycells.to_py()]
+    assert ids == [cell["id"] for cell in peer.ycells.to_py()]
+    # Today both copies survive: ["c3", "c0", "c1", "c2", "c4", "c3"]
+    assert ids.count("c3") == 1

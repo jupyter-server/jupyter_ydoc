@@ -614,6 +614,76 @@ describe('@jupyter/ydoc', () => {
         ]);
         notebook.dispose();
       });
+
+      // `moveCells` deletes the cell and inserts a copy built from its JSON
+      // (Yjs 13 has no move operation), so concurrent moves and edits of the
+      // same cell do not merge. These tests describe the expected behaviour
+      // and are marked as failing until the notebook model can move cells.
+      describe('concurrently with other peers', () => {
+        const createPeers = (): [YNotebook, YNotebook] => {
+          const alice = YNotebook.create({
+            data: {
+              cells: ['c0', 'c1', 'c2', 'c3', 'c4'].map(id => ({
+                id,
+                cell_type: 'code',
+                source: `print("${id}")`,
+                metadata: {},
+                outputs: [],
+                execution_count: null
+              }))
+            }
+          });
+          const bob = new YNotebook();
+          Y.applyUpdate(bob.ydoc, Y.encodeStateAsUpdate(alice.ydoc));
+          return [alice, bob];
+        };
+        const sync = (a: YNotebook, b: YNotebook) => {
+          const fromA = Y.encodeStateAsUpdate(
+            a.ydoc,
+            Y.encodeStateVector(b.ydoc)
+          );
+          const fromB = Y.encodeStateAsUpdate(
+            b.ydoc,
+            Y.encodeStateVector(a.ydoc)
+          );
+          Y.applyUpdate(b.ydoc, fromA);
+          Y.applyUpdate(a.ydoc, fromB);
+        };
+
+        test.failing(
+          'should keep a single copy of a cell moved by two peers',
+          () => {
+            const [alice, bob] = createPeers();
+            alice.moveCell(3, 0);
+            bob.moveCell(3, 4);
+            sync(alice, bob);
+
+            const ids = alice.cells.map(cell => cell.id);
+            expect(bob.cells.map(cell => cell.id)).toEqual(ids);
+            // Today both copies survive: ['c3', 'c0', 'c1', 'c2', 'c4', 'c3']
+            expect(ids.filter(id => id === 'c3')).toHaveLength(1);
+            alice.dispose();
+            bob.dispose();
+          }
+        );
+
+        test.failing(
+          'should keep text typed in a cell another peer moves',
+          () => {
+            const [alice, bob] = createPeers();
+            alice.moveCell(3, 0);
+            const source = bob.getCell(3).source;
+            bob.getCell(3).updateSource(source.length, source.length, ' # bob');
+            sync(alice, bob);
+
+            expect(bob.getCell(0).source).toEqual(alice.getCell(0).source);
+            // Today the copy holds the text from before Bob typed: 'print("c3")'
+            expect(alice.getCell(0).source).toEqual('print("c3") # bob');
+            alice.dispose();
+            bob.dispose();
+          }
+        );
+      });
     });
 
     describe('#fromJSON', () => {
