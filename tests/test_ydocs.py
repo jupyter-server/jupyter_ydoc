@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 from pycrdt import Awareness, Doc
 
-from jupyter_ydoc import YBlob, YNotebook
+from jupyter_ydoc import YBlob, YNotebook, add_stdin_output
 from jupyter_ydoc.ybasedoc import YBaseDoc
 
 
@@ -51,6 +51,42 @@ def test_yblob():
     assert topic == "source"
     assert event.keys["bytes"]["oldValue"] == b"012"
     assert event.keys["bytes"]["newValue"] == b"345"
+
+
+@pytest.mark.parametrize(
+    ("password", "value", "exported_value"),
+    [(False, "David", "David"), (True, "secret", "········"), (False, "", "")],
+)
+def test_stdin_output(password, value, exported_value):
+    ynotebook = YNotebook()
+    ynotebook.append_cell(
+        {
+            "cell_type": "code",
+            "source": "",
+        }
+    )
+    ycell = ynotebook.ycells[0]
+    youtputs = ycell["outputs"]
+    stdin_output = add_stdin_output(youtputs, prompt="Who are you?", password=password)
+    assert stdin_output["value"] is None
+    assert ynotebook.get()["cells"][0]["outputs"] == []
+    stdin_output["value"] = value
+
+    assert ynotebook.get()["cells"][0]["outputs"] == [
+        {
+            "name": "stdin",
+            "output_type": "stream",
+            "text": [f"Who are you? {exported_value}\n"],
+        }
+    ]
+    assert youtputs.to_py() == [
+        {
+            "output_type": "stdin",
+            "value": value,
+            "prompt": "Who are you?",
+            "password": password,
+        }
+    ]
 
 
 @pytest.mark.anyio
