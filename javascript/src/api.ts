@@ -796,9 +796,9 @@ export type CellChange = SourceChange & {
    */
   streamOutputChange?: Delta<Y.Text>;
   /**
-   * Cell display outputs updated in place
+   * Cell display data output change
    */
-  displayDataChange?: Array<{
+  displayDataOutputChange?: Array<{
     index: number;
     newValue: nbformat.IDisplayData;
   }>;
