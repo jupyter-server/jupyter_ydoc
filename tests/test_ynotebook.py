@@ -415,6 +415,26 @@ async def test_modify_single_cell(modifications, expected_events, do):
     assert events == expected_events
 
 
+async def test_display_data_updated_in_place(do):
+    nb = YNotebook()
+    cell = make_code_cell("", id="a")
+    for text in ("initial", "reloaded"):
+        cell["outputs"] = [
+            {
+                "output_type": "display_data",
+                "data": {"text/plain": text, "image/svg+xml": "<svg/>"},
+                "metadata": {},
+            }
+        ]
+        await do(nb, "set", {"cells": [cell]})
+        model = await do(nb, "get")
+        assert model["cells"][0]["outputs"] == cell["outputs"]
+
+        nb.ycells[0]["outputs"][0]["data"] = {"text/plain": "updated"}
+        model = await do(nb, "get")
+        assert model["cells"][0]["outputs"][0]["data"] == {"text/plain": "updated"}
+
+
 async def test_get_merges_exact_duplicates(do):
     """Test that identical cells with the same IDs get merged on get()."""
     nb = YNotebook()

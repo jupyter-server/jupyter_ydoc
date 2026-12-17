@@ -620,7 +620,7 @@ class YNotebook(YBaseDoc):
                     elif kind == Array:
                         old_array: Array = old_ycell[key]
                         old_array.clear()
-                        old_array.extend(value)
+                        old_array.extend(self._create_youtputs(value))
                     elif kind == Map:
                         old_map: Map = old_ycell[key]
                         old_map.clear()
