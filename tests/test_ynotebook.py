@@ -430,10 +430,7 @@ async def test_display_data_updated_in_place(do):
         model = await do(nb, "get")
         assert model["cells"][0]["outputs"] == cell["outputs"]
 
-        data = nb.ycells[0]["outputs"][0]["data"]
-        with nb.ydoc.transaction():
-            data.clear()
-            data["text/plain"] = "updated"
+        nb.ycells[0]["outputs"][0]["data"] = {"text/plain": "updated"}
         model = await do(nb, "get")
         assert model["cells"][0]["outputs"][0]["data"] == {"text/plain": "updated"}
 

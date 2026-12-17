@@ -215,8 +215,6 @@ class YNotebook(YBaseDoc):
                 else:
                     ytext = Text("".join(text))
                 output["text"] = ytext
-            elif output.get("output_type") == "display_data":
-                output["data"] = Map(output.get("data", {}))
             youtputs.append(Map(output))
         return youtputs
 

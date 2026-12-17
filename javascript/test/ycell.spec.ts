@@ -381,8 +381,7 @@ test('should emit display outputs updated in place', () => {
   codeCell.transact(() => {
     for (const index of [1, 2]) {
       const output = codeCell.youtputs.get(index);
-      output.get('data').clear();
-      output.get('data').set('text/plain', 'updated');
+      output.set('data', { 'text/plain': 'updated' });
       output.set('metadata', { isolated: true });
     }
   });
@@ -394,11 +393,11 @@ test('should emit display outputs updated in place', () => {
     metadata: { isolated: true }
   };
   expect(changes).toHaveLength(2);
-  expect(changes[0].displayDataChange).toEqual([
+  expect(changes[0].displayDataOutputChange).toEqual([
     { index: 1, newValue },
     { index: 2, newValue }
   ]);
-  expect(changes[1].displayDataChange).toBeUndefined();
+  expect(changes[1].displayDataOutputChange).toBeUndefined();
 });
 
 test('should clear outputs from a code cell', () => {

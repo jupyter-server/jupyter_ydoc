@@ -827,11 +827,6 @@ export class YCodeCell
         let _text = text instanceof Array ? text.join() : (text as string);
         newText.insert(0, _text);
         _newOutput1['text'] = newText;
-      } else if (output.output_type === 'display_data') {
-        _newOutput1 = {
-          ...output,
-          data: new Y.Map(Object.entries(output.data ?? {}))
-        };
       } else {
         _newOutput1 = output;
       }
@@ -970,7 +965,7 @@ export class YCodeCell
     const displayDataIndexes = new Set<number>();
     for (const { path } of events) {
       // Changes to a display output have an event path of:
-      // ['outputs', output_idx] or ['outputs', output_idx, 'data']
+      // ['outputs', output_idx]
       const index = path[1] as number;
       if (
         path[0] === 'outputs' &&
@@ -981,10 +976,13 @@ export class YCodeCell
       }
     }
     if (displayDataIndexes.size > 0) {
-      changes.displayDataChange = Array.from(displayDataIndexes, index => ({
-        index,
-        newValue: youtputs.get(index).toJSON()
-      }));
+      changes.displayDataOutputChange = Array.from(
+        displayDataIndexes,
+        index => ({
+          index,
+          newValue: youtputs.get(index).toJSON()
+        })
+      );
     }
 
     const outputEvent = events.find(
