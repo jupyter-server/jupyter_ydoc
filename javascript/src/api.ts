@@ -537,6 +537,29 @@ export interface ISharedBaseCell<
 export type IExecutionState = 'running' | 'idle';
 
 /**
+ * A pending input request of the kernel in the outputs of a code cell.
+ *
+ * The server writes it when the kernel sends an `input_request`. Clients send
+ * the reply to the server, and the server replaces the entry with a `stdin`
+ * stream output. `toJSON()` leaves pending entries out.
+ */
+export interface IStdinOutput extends nbformat.IBaseOutput {
+  output_type: 'stdin';
+  /**
+   * The `msg_id` of the kernel's `input_request`.
+   */
+  msg_id: string;
+  /**
+   * The prompt of the `input_request`.
+   */
+  prompt: string;
+  /**
+   * Whether the kernel asks for a password.
+   */
+  password: boolean;
+}
+
+/**
  * Implements an API for nbformat.ICodeCell.
  */
 export interface ISharedCodeCell
@@ -562,7 +585,8 @@ export interface ISharedCodeCell
   outputs: Array<nbformat.IOutput>;
 
   /**
-   * Execution, display, or stream outputs.
+   * Execution, display, or stream outputs, and pending input requests
+   * ({@link IStdinOutput}), in the order of the `outputsChange` indices.
    */
   getOutputs(): Array<nbformat.IOutput>;
 

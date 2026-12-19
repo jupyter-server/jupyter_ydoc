@@ -22,7 +22,8 @@ import {
   createCell,
   createCellModelFromSharedType,
   YBaseCell,
-  YCellType
+  YCellType,
+  YCodeCell
 } from './ycell.js';
 
 /**
@@ -251,9 +252,15 @@ export class YNotebook
    */
   moveCells(fromIndex: number, toIndex: number, n = 1): void {
     // FIXME we need to use yjs move feature to preserve undo history
-    const clones = new Array(n)
-      .fill(true)
-      .map((_, idx) => this.getCell(fromIndex + idx).toJSON());
+    const clones = new Array(n).fill(true).map((_, idx) => {
+      const cell = this.getCell(fromIndex + idx);
+      const clone = cell.toJSON();
+      if (cell instanceof YCodeCell) {
+        // toJSON() leaves out pending input requests, which move with the cell
+        clone.outputs = cell.getOutputs();
+      }
+      return clone;
+    });
     this.transact(() => {
       this._ycells.delete(fromIndex, n);
       this._ycells.insert(

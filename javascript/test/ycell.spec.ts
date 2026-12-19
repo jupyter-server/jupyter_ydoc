@@ -3,6 +3,7 @@
 // Distributed under the terms of the Modified BSD License.
 
 import { createStandaloneCell, IMapChange, YCodeCell, YNotebook } from '../src';
+import * as Y from 'yjs';
 
 describe('@jupyter/ydoc', () => {
   // Fix awareness timeout open handle
@@ -25,6 +26,31 @@ describe('@jupyter/ydoc', () => {
   });
 
   describe('YCell standalone', () => {
+    describe('pending input request', () => {
+      const stdout = { name: 'stdout', output_type: 'stream', text: 'Ready\n' };
+      const request = {
+        output_type: 'stdin',
+        msg_id: 'msg-1',
+        prompt: 'Who are you?',
+        password: false
+      };
+      let codeCell: YCodeCell;
+
+      beforeEach(() => {
+        codeCell = YCodeCell.create();
+        codeCell.setOutputs([stdout]);
+        codeCell.youtputs.push([new Y.Map(Object.entries(request))]);
+      });
+
+      test('should be left out of toJSON', () => {
+        expect(codeCell.toJSON().outputs).toEqual([stdout]);
+      });
+
+      test('should be kept in getOutputs', () => {
+        expect(codeCell.getOutputs()).toEqual([stdout, request]);
+      });
+    });
+
     test('should set source', () => {
       const codeCell = YCodeCell.create();
       codeCell.setSource('test');

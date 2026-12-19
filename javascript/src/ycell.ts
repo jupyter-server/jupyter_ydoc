@@ -809,7 +809,8 @@ export class YCodeCell
   }
 
   /**
-   * Execution, display, or stream outputs.
+   * Execution, display, or stream outputs, and pending input requests
+   * (`IStdinOutput`), in the order of the `outputsChange` indices.
    */
   getOutputs(): Array<nbformat.IOutput> {
     return JSONExt.deepCopy(this._youtputs.toJSON());
@@ -934,7 +935,10 @@ export class YCodeCell
   toJSON(): nbformat.ICodeCell {
     return {
       ...(super.toJSON() as nbformat.ICodeCell),
-      outputs: this.getOutputs(),
+      // pending input requests are not nbformat outputs
+      outputs: this.getOutputs().filter(
+        output => output.output_type !== 'stdin'
+      ),
       execution_count: this.execution_count
     };
   }

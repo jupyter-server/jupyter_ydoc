@@ -3,7 +3,7 @@
 
 import type * as nbformat from '@jupyterlab/nbformat';
 import * as Y from 'yjs';
-import { IMapChange, NotebookChange, YNotebook } from '../src';
+import { IMapChange, NotebookChange, YCodeCell, YNotebook } from '../src';
 
 describe('@jupyter/ydoc', () => {
   // Fix awareness timeout open handle
@@ -611,6 +611,28 @@ describe('@jupyter/ydoc', () => {
           {
             insert: [notebook.getCell(1)]
           }
+        ]);
+        notebook.dispose();
+      });
+
+      test('should keep a pending input request when moving a cell', () => {
+        const notebook = YNotebook.create();
+        const codeCell = notebook.addCell({ cell_type: 'code' }) as YCodeCell;
+        notebook.addCell({ cell_type: 'markdown' });
+        const request = {
+          // eslint-disable-next-line camelcase
+          output_type: 'stdin',
+          // eslint-disable-next-line camelcase
+          msg_id: 'msg-1',
+          prompt: 'Who are you?',
+          password: false
+        };
+        codeCell.youtputs.push([new Y.Map(Object.entries(request))]);
+
+        notebook.moveCell(0, 1);
+
+        expect((notebook.getCell(1) as YCodeCell).getOutputs()).toEqual([
+          request
         ]);
         notebook.dispose();
       });
