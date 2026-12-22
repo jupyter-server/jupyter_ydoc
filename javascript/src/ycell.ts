@@ -10,6 +10,7 @@ import { Awareness } from 'y-protocols/awareness';
 import * as Y from 'yjs';
 import type {
   CellChange,
+  Delta,
   IExecutionState,
   IMapChange,
   ISharedAttachmentsCell,
@@ -958,14 +959,15 @@ export class YCodeCell
         event.path[2] === 'text'
     );
     if (streamOutputEvent) {
-      changes.streamOutputChange = streamOutputEvent.changes.delta as any;
+      changes.streamOutputChange = streamOutputEvent.changes
+        .delta as Delta<string>;
     }
 
     const outputEvent = events.find(
       event => event.target === this.ymodel.get('outputs')
     );
     if (outputEvent) {
-      changes.outputsChange = outputEvent.changes.delta as any;
+      changes.outputsChange = outputEvent.changes.delta as Delta<Y.Map<any>[]>;
     }
 
     const modelEvent = events.find(event => event.target === this.ymodel) as
