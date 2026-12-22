@@ -5,7 +5,7 @@ import asyncio
 import copy
 import json
 import warnings
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Set
 from functools import partial
 from typing import Any
 from uuid import uuid4
@@ -23,6 +23,134 @@ NBFORMAT_MAJOR_VERSION = 4
 NBFORMAT_MINOR_VERSION = 5
 
 _CELL_KEY_TYPE_MAP = {"metadata": Map, "source": Text, "outputs": Array}
+
+# What JupyterLab shows in place of a password reply.
+_PASSWORD_MASK = "········"
+
+
+def _is_stdin_output(output: Any, msg_id: str | None = None) -> bool:
+    return (
+        isinstance(output, Map)
+        and output.get("output_type") == "stdin"
+        and (msg_id is None or output.get("msg_id") == msg_id)
+    )
+
+
+def _find_stdin_output(cells: Array, msg_id: str) -> tuple[Array, int, Map] | None:
+    with cells.doc.transaction():
+        for ycell in cells:
+            outputs = ycell.get("outputs")
+            if outputs is None:
+                continue
+            for index, output in enumerate(outputs):
+                if _is_stdin_output(output, msg_id):
+                    return outputs, index, output
+    return None
+
+
+def add_stdin_output(outputs: Array, msg_id: str, prompt: str = "", password: bool = False) -> Map:
+    """
+    Appends a pending input request of the kernel to the outputs of a code cell.
+
+    A server calls it when the kernel sends an ``input_request``. The entry does not hold
+    the reply: clients send the reply to the server, and the server then calls
+    :func:`replace_stdin_output`. :meth:`YNotebook.get` leaves pending entries out.
+
+    .. code-block:: json
+
+        {
+            "output_type": "stdin",
+            "msg_id": "<msg_id of the input_request>",
+            "prompt": "Who are you?",
+            "password": false
+        }
+
+    :param outputs: The outputs of the code cell.
+    :type outputs: :class:`pycrdt.Array`
+    :param msg_id: The ``msg_id`` of the kernel's ``input_request``.
+    :type msg_id: str
+    :param prompt: The prompt of the ``input_request``.
+    :type prompt: str
+    :param password: Whether the kernel asks for a password.
+    :type password: bool
+    :return: The appended entry.
+    :rtype: :class:`pycrdt.Map`
+    """
+    stdin_output = Map(
+        {
+            "output_type": "stdin",
+            "msg_id": msg_id,
+            "prompt": prompt,
+            "password": password,
+        }
+    )
+    outputs.append(stdin_output)
+    return stdin_output
+
+
+def replace_stdin_output(cells: Array, msg_id: str, value: str) -> bool:
+    """
+    Replaces a pending input request with a ``stdin`` stream output that shows the reply.
+
+    A server calls it after it sends the ``input_reply`` to the kernel. It looks for the
+    request in every cell, because moving a cell or undoing its deletion replaces the cell
+    and its outputs. The stream has the text that JupyterLab writes for a reply: the prompt,
+    a space and the reply, or eight dots in place of a password.
+
+    :param cells: The cells of the notebook, :attr:`YNotebook.ycells`.
+    :type cells: :class:`pycrdt.Array`
+    :param msg_id: The ``msg_id`` of the kernel's ``input_request``.
+    :type msg_id: str
+    :param value: The reply.
+    :type value: str
+    :return: Whether a pending entry with this ``msg_id`` was replaced. It is ``False``
+        when an earlier reply already replaced it, or when the entry was removed.
+    :rtype: bool
+    """
+    found = _find_stdin_output(cells, msg_id)
+    if found is None:
+        return False
+    outputs, index, output = found
+    shown = _PASSWORD_MASK if output.get("password") else value
+    stream = Map(
+        {
+            "output_type": "stream",
+            "name": "stdin",
+            "text": Text(f"{output.get('prompt', '')} {shown}\n"),
+        }
+    )
+    with outputs.doc.transaction():
+        del outputs[index]
+        outputs.insert(index, stream)
+    return True
+
+
+def remove_stdin_outputs(cells: Array, keep: Set[str] = frozenset()) -> int:
+    """
+    Removes the pending input requests whose ``msg_id`` is not in ``keep``.
+
+    A server calls it when a kernel stops waiting for input (restart, interrupt or
+    shutdown), and after the server loads a document.
+
+    :param cells: The cells of the notebook, :attr:`YNotebook.ycells`.
+    :type cells: :class:`pycrdt.Array`
+    :param keep: The ``msg_id`` of each request that a kernel still waits for.
+    :type keep: Set[str]
+    :return: The number of removed entries.
+    :rtype: int
+    """
+    removed = 0
+    with cells.doc.transaction():
+        for ycell in cells:
+            outputs = ycell.get("outputs")
+            if outputs is None:
+                continue
+            for index in reversed(range(len(outputs))):
+                output = outputs[index]
+                if _is_stdin_output(output) and output.get("msg_id") not in keep:
+                    del outputs[index]
+                    removed += 1
+    return removed
 
 
 class YNotebook(YBaseDoc):
@@ -132,6 +260,11 @@ class YNotebook(YBaseDoc):
             and not cell["attachments"]
         ):
             del cell["attachments"]
+        if "outputs" in cell:
+            # pending input requests are not nbformat outputs
+            cell["outputs"] = [
+                output for output in cell["outputs"] if output.get("output_type") != "stdin"
+            ]
         return cell
 
     def append_cell(self, value: dict[str, Any]) -> None:

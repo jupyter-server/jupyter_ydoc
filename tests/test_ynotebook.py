@@ -11,7 +11,7 @@ from pycrdt import ArrayEvent, Map, MapEvent, TextEvent
 from pytest import mark
 from utils import ExpectedEvent
 
-from jupyter_ydoc import YNotebook
+from jupyter_ydoc import YNotebook, add_stdin_output, remove_stdin_outputs, replace_stdin_output
 
 pytestmark = mark.anyio
 
@@ -786,3 +786,64 @@ def test_set_cell_invalid_arguments(kwargs):
         nb.set_cell(0, **kwargs)
 
     assert nb.get_cell(0) == original
+
+
+def make_notebook_with_input_request(password=False):
+    nb = YNotebook()
+    nb.append_cell(make_code_cell("name = input('Who are you?')"))
+    outputs = nb.ycells[0]["outputs"]
+    add_stdin_output(outputs, "msg-1", prompt="Who are you?", password=password)
+    return nb, outputs
+
+
+def test_get_leaves_out_pending_input_request():
+    nb, _ = make_notebook_with_input_request()
+
+    assert nb.get()["cells"][0]["outputs"] == []
+
+
+@pytest.mark.parametrize(
+    ("password", "text"),
+    [(False, "Who are you? Alice\n"), (True, "Who are you? ········\n")],
+    ids=["text", "password"],
+)
+def test_replace_stdin_output_writes_stdin_stream(password, text):
+    nb, _ = make_notebook_with_input_request(password=password)
+
+    assert replace_stdin_output(nb.ycells, "msg-1", "Alice")
+    assert nb.get()["cells"][0]["outputs"] == [
+        {"output_type": "stream", "name": "stdin", "text": text}
+    ]
+
+
+def test_replace_stdin_output_keeps_password_out_of_document():
+    nb, _ = make_notebook_with_input_request(password=True)
+
+    replace_stdin_output(nb.ycells, "msg-1", "s3cret")
+
+    assert b"s3cret" not in nb.ydoc.get_update()
+
+
+def test_replace_stdin_output_rejects_second_reply():
+    nb, _ = make_notebook_with_input_request()
+    replace_stdin_output(nb.ycells, "msg-1", "Alice")
+
+    assert not replace_stdin_output(nb.ycells, "msg-1", "Bob")
+    assert nb.get()["cells"][0]["outputs"][0]["text"] == "Who are you? Alice\n"
+
+
+def test_replace_stdin_output_finds_request_in_recreated_cell():
+    nb, _ = make_notebook_with_input_request()
+    # what a move or an undone deletion in JupyterLab does to the cell
+    nb.set_ycell(0, nb.create_ycell(nb.ycells[0].to_py()))
+
+    assert replace_stdin_output(nb.ycells, "msg-1", "Alice")
+
+
+def test_remove_stdin_outputs_keeps_listed_requests():
+    nb, outputs = make_notebook_with_input_request()
+    add_stdin_output(outputs, "msg-2", prompt="Again?")
+    nb.append_cell({"cell_type": "markdown", "source": ""})
+
+    assert remove_stdin_outputs(nb.ycells, keep={"msg-2"}) == 1
+    assert [output["msg_id"] for output in outputs] == ["msg-2"]

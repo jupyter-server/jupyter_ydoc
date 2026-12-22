@@ -127,3 +127,29 @@ Yjs is untyped. We must know what each attribute contains at build-time and cast
 	}
 ]
 ```
+
+### outputs
+
+The outputs of a code cell are nbformat outputs stored as `YMap`, with the `text` of a stream output as a `YText`. While the kernel waits for input, the outputs can also hold a pending input request, which `YNotebook.get()` and `YCodeCell.toJSON()` leave out:
+
+```typescript
+{
+	"output_type": "stdin",
+	/**
+	 * The `msg_id` of the kernel's `input_request`.
+	*/
+	"msg_id": str,
+	"prompt": str,
+	"password": bool
+}
+```
+
+An input request goes through three steps:
+
+1. When the kernel sends an `input_request`, the server adds the entry with `add_stdin_output()`. Only the server writes it.
+2. A client sends the reply to the server in a request.
+3. The server sends the `input_reply` to the kernel and replaces the entry with a `stdin` stream output, with `replace_stdin_output()`.
+
+The entry never holds the reply, and the `stdin` stream shows eight dots in place of a password, so a password does not reach the other clients or the document history.
+
+When a kernel stops waiting for input, and when the server loads a document, the server removes the requests that no kernel waits for, with `remove_stdin_outputs()`. With jupyter-collaboration, the server can call it when the room emits its `initialize` event, which comes after the room has loaded the document.
