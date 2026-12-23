@@ -961,6 +961,30 @@ export class YCodeCell
       changes.streamOutputChange = streamOutputEvent.changes.delta as any;
     }
 
+    const youtputs = this.ymodel.get('outputs');
+    const displayDataIndexes = new Set<number>();
+    for (const { path } of events) {
+      // Changes to a display output have an event path of:
+      // ['outputs', output_idx]
+      const index = path[1] as number;
+      if (
+        path[0] === 'outputs' &&
+        path.length > 1 &&
+        youtputs.get(index).get('output_type') === 'display_data'
+      ) {
+        displayDataIndexes.add(index);
+      }
+    }
+    if (displayDataIndexes.size > 0) {
+      changes.displayDataOutputChange = Array.from(
+        displayDataIndexes,
+        index => ({
+          index,
+          newValue: youtputs.get(index).toJSON()
+        })
+      );
+    }
+
     const outputEvent = events.find(
       event => event.target === this.ymodel.get('outputs')
     );
