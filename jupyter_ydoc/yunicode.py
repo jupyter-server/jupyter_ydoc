@@ -1,8 +1,8 @@
 # Copyright (c) Jupyter Development Team.
 # Distributed under the terms of the Modified BSD License.
 
-from collections.abc import Callable
-from difflib import SequenceMatcher
+from collections.abc import Callable, Sequence
+from difflib import Match, SequenceMatcher
 from functools import partial
 from typing import Any
 
@@ -12,6 +12,98 @@ from .ybasedoc import YBaseDoc
 
 # Heuristic threshold as recommended in difflib documentation
 SIMILARITY_THREESHOLD = 0.6
+
+# Upper bounds to keep difflib.SequenceMatcher from blocking the event loop
+# on large or repetitive non-contiguous modifications.
+MAX_DIFF_BYTES = 1024 * 1024  # 1 MiB for the differing middle span
+MAX_DIFF_OPERATIONS = 1_000_000
+
+
+class _DiffLimitExceeded(Exception):
+    """Raised when bounded SequenceMatcher exceeds its operation budget."""
+
+
+class _BoundedSequenceMatcher(SequenceMatcher):
+    """SequenceMatcher subclass that caps matching work to prevent O(n * m) hangs."""
+
+    a: bytes
+    b: bytes
+    b2j: dict[int, list[int]]
+    bjunk: set[int]
+
+    def __init__(
+        self,
+        a: bytes,
+        b: bytes,
+        *,
+        max_operations: int = MAX_DIFF_OPERATIONS,
+    ) -> None:
+        super().__init__(a=a, b=b)
+        self._remaining_operations = max_operations
+
+    def find_longest_match(
+        self,
+        alo: int = 0,
+        ahi: int | None = None,
+        blo: int = 0,
+        bhi: int | None = None,
+    ) -> Match:
+        a, b, b2j, isbjunk = self.a, self.b, self.b2j, self.bjunk.__contains__
+        if ahi is None:
+            ahi = len(a)
+        if bhi is None:
+            bhi = len(b)
+        besti, bestj, bestsize = alo, blo, 0
+        j2len: dict[int, int] = {}
+        nothing: list[int] = []
+        remaining = self._remaining_operations
+        for i in range(alo, ahi):
+            j2lenget = j2len.get
+            newj2len: dict[int, int] = {}
+            indices = b2j.get(a[i], nothing)
+            remaining -= len(indices) + 1
+            if remaining < 0:
+                self._remaining_operations = 0
+                raise _DiffLimitExceeded
+            for j in indices:
+                if j < blo:
+                    continue
+                if j >= bhi:
+                    break
+                k = newj2len[j] = j2lenget(j - 1, 0) + 1
+                if k > bestsize:
+                    besti, bestj, bestsize = i - k + 1, j - k + 1, k
+            j2len = newj2len
+        self._remaining_operations = remaining
+
+        while (
+            besti > alo
+            and bestj > blo
+            and not isbjunk(b[bestj - 1])
+            and a[besti - 1] == b[bestj - 1]
+        ):
+            besti, bestj, bestsize = besti - 1, bestj - 1, bestsize + 1
+        while (
+            besti + bestsize < ahi
+            and bestj + bestsize < bhi
+            and not isbjunk(b[bestj + bestsize])
+            and a[besti + bestsize] == b[bestj + bestsize]
+        ):
+            bestsize += 1
+
+        while (
+            besti > alo and bestj > blo and isbjunk(b[bestj - 1]) and a[besti - 1] == b[bestj - 1]
+        ):
+            besti, bestj, bestsize = besti - 1, bestj - 1, bestsize + 1
+        while (
+            besti + bestsize < ahi
+            and bestj + bestsize < bhi
+            and isbjunk(b[bestj + bestsize])
+            and a[besti + bestsize] == b[bestj + bestsize]
+        ):
+            bestsize += 1
+
+        return Match(besti, bestj, bestsize)
 
 
 class YUnicode(YBaseDoc):
@@ -96,18 +188,66 @@ def _set_text(ydoc: Doc, ysource: Text, value: str) -> None:
         ysource += value
         return
 
+    if not value:
+        ysource.clear()
+        return
+
     before_bytes = old_value.encode("utf-8")
     after_bytes = value.encode("utf-8")
 
+    prefix_len = _find_common_prefix_length(before_bytes, after_bytes)
+    suffix_len = _find_common_suffix_length(before_bytes, after_bytes, prefix_len)
+
+    before_mid_end = len(before_bytes) - suffix_len
+    after_mid_end = len(after_bytes) - suffix_len
+    before_mid_len = before_mid_end - prefix_len
+    after_mid_len = after_mid_end - prefix_len
+
     with ydoc.transaction():
-        matcher = SequenceMatcher(a=before_bytes, b=after_bytes)
+        # Fast path for pure insertion (including log-file appends) and pure deletion.
+        if before_mid_len == 0:
+            inserted = after_bytes[prefix_len:after_mid_end].decode("utf-8")
+            if suffix_len == 0:
+                ysource += inserted
+            else:
+                ysource.insert(prefix_len, inserted)
+            return
 
+        if after_mid_len == 0:
+            del ysource[prefix_len:before_mid_end]
+            return
+
+        total_bytes = len(before_bytes) + len(after_bytes)
+        unchanged_bytes = prefix_len + suffix_len
+        unchanged_ratio = 2.0 * unchanged_bytes / total_bytes
+        max_possible_ratio = (
+            2.0 * (unchanged_bytes + min(before_mid_len, after_mid_len)) / total_bytes
+        )
+
+        operations: Sequence[tuple[str, int, int, int, int]] | None = None
+        before_mid = b""
+        after_mid = b""
         if (
-            matcher.real_quick_ratio() >= SIMILARITY_THREESHOLD
-            and matcher.ratio() >= SIMILARITY_THREESHOLD
+            max_possible_ratio >= SIMILARITY_THREESHOLD
+            and before_mid_len <= MAX_DIFF_BYTES
+            and after_mid_len <= MAX_DIFF_BYTES
         ):
-            operations = matcher.get_opcodes()
+            before_mid = before_bytes[prefix_len:before_mid_end]
+            after_mid = after_bytes[prefix_len:after_mid_end]
+            matcher = _BoundedSequenceMatcher(
+                a=before_mid,
+                b=after_mid,
+                max_operations=MAX_DIFF_OPERATIONS,
+            )
+            try:
+                mid_matches = sum(block.size for block in matcher.get_matching_blocks())
+                total_ratio = 2.0 * (unchanged_bytes + mid_matches) / total_bytes
+                if total_ratio >= SIMILARITY_THREESHOLD:
+                    operations = matcher.get_opcodes()
+            except _DiffLimitExceeded:
+                operations = None
 
+        if operations is not None:
             # Fix byte ranges and check for problematic overlaps
             fixed_operations = []
             prev_end = 0
@@ -116,8 +256,8 @@ def _set_text(ydoc: Doc, ysource: Text, value: str) -> None:
 
             for tag, i1, i2, j1, j2 in operations:
                 # Fix byte ranges to proper UTF-8 character boundaries
-                i1_fixed, i2_fixed = _fix_byte_range_to_char_boundary(before_bytes, i1, i2)
-                j1_fixed, j2_fixed = _fix_byte_range_to_char_boundary(after_bytes, j1, j2)
+                i1_fixed, i2_fixed = _fix_byte_range_to_char_boundary(before_mid, i1, i2)
+                j1_fixed, j2_fixed = _fix_byte_range_to_char_boundary(after_mid, j1, j2)
 
                 # Check if this operation overlaps with the previous one
                 # which can happen with grapheme clusters (emoji + modifiers, etc.)
@@ -129,38 +269,109 @@ def _set_text(ydoc: Doc, ysource: Text, value: str) -> None:
                 prev_tag = tag
                 fixed_operations.append((tag, i1_fixed, i2_fixed, j1_fixed, j2_fixed))
 
-            # If we detected overlapping operations, fall back to hard reload
-            if has_overlap:
-                ysource.clear()
-                if value:
-                    ysource += value
-            else:
-                # Apply granular operations
-                offset = 0
+            if not has_overlap:
+                # Apply granular operations shifted by prefix_len
+                offset = prefix_len
                 for tag, i1, i2, j1, j2 in fixed_operations:
                     match tag:
                         case "replace":
-                            ysource[i1 + offset : i2 + offset] = after_bytes[j1:j2].decode("utf-8")
+                            ysource[i1 + offset : i2 + offset] = after_mid[j1:j2].decode("utf-8")
                             offset += (j2 - j1) - (i2 - i1)
                         case "delete":
                             del ysource[i1 + offset : i2 + offset]
                             offset -= i2 - i1
                         case "insert":
-                            ysource.insert(i1 + offset, after_bytes[j1:j2].decode("utf-8"))
+                            ysource.insert(i1 + offset, after_mid[j1:j2].decode("utf-8"))
                             offset += j2 - j1
                         case "equal":
                             pass
                         case _:
                             raise ValueError(f"Unknown tag '{tag}' in sequence matcher")
+                return
+
+        # Fallback: if the common prefix + suffix already preserve most of the document,
+        # replace only the differing middle span instead of hard-reloading everything.
+        if unchanged_ratio >= SIMILARITY_THREESHOLD:
+            ysource[prefix_len:before_mid_end] = after_bytes[prefix_len:after_mid_end].decode(
+                "utf-8"
+            )
         else:
             # for very different strings, just replace the whole content;
             # this avoids generating a huge number of operations
-
-            # clear document
             ysource.clear()
-            # initialize document
-            if value:
-                ysource += value
+            ysource += value
+
+
+def _find_common_prefix_length(a: bytes, b: bytes) -> int:
+    """Find the byte length of the longest common UTF-8 character-aligned prefix."""
+    limit = min(len(a), len(b))
+    if limit == 0:
+        return 0
+
+    mv_a = memoryview(a)
+    mv_b = memoryview(b)
+
+    chunk_size = 65536
+    pos = 0
+    while (
+        pos + chunk_size <= limit and mv_a[pos : pos + chunk_size] == mv_b[pos : pos + chunk_size]
+    ):
+        pos += chunk_size
+
+    lo = pos
+    hi = min(pos + chunk_size, limit)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if mv_a[lo:mid] == mv_b[lo:mid]:
+            lo = mid
+        else:
+            hi = mid - 1
+    prefix_len = lo
+
+    while prefix_len > 0 and (
+        (prefix_len < len(a) and _is_utf8_continuation_byte(a[prefix_len]))
+        or (prefix_len < len(b) and _is_utf8_continuation_byte(b[prefix_len]))
+    ):
+        prefix_len -= 1
+
+    return prefix_len
+
+
+def _find_common_suffix_length(a: bytes, b: bytes, prefix_len: int) -> int:
+    """Find the byte length of the longest common UTF-8 character-aligned suffix."""
+    la, lb = len(a), len(b)
+    limit = min(la, lb) - prefix_len
+    if limit <= 0:
+        return 0
+
+    mv_a = memoryview(a)
+    mv_b = memoryview(b)
+
+    chunk_size = 65536
+    pos = 0
+    while (
+        pos + chunk_size <= limit
+        and mv_a[la - pos - chunk_size : la - pos] == mv_b[lb - pos - chunk_size : lb - pos]
+    ):
+        pos += chunk_size
+
+    lo = pos
+    hi = min(pos + chunk_size, limit)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if mv_a[la - mid : la - lo] == mv_b[lb - mid : lb - lo]:
+            lo = mid
+        else:
+            hi = mid - 1
+    suffix_len = lo
+
+    while suffix_len > 0 and (
+        _is_utf8_continuation_byte(a[la - suffix_len])
+        or _is_utf8_continuation_byte(b[lb - suffix_len])
+    ):
+        suffix_len -= 1
+
+    return suffix_len
 
 
 def _is_utf8_continuation_byte(byte: int) -> bool:
